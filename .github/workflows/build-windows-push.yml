@@ -1,0 +1,78 @@
+﻿name: Build Aseprite Windows (push)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/build-windows-push.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Aseprite (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Get Aseprite source
+        shell: bash
+        run: |
+          git clone --recurse-submodules -j8 https://github.com/aseprite/aseprite --branch v1.3.18.7 aseprite
+
+      - name: Download Skia
+        working-directory: aseprite
+        shell: bash
+        run: |
+          curl -L --fail --retry 8 --retry-delay 3 -o Skia-Windows-Release-x64.zip https://github.com/aseprite/skia/releases/download/m124-08a5439a6b/Skia-Windows-Release-x64.zip
+          7z x -y -bd -oskia Skia-Windows-Release-x64.zip
+
+      - name: Install Ninja
+        shell: bash
+        run: choco install ninja -y --no-progress
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1.13.0
+
+      - name: Configure
+        working-directory: aseprite
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DENABLE_TESTS=OFF \
+            -DENABLE_I18N_STRINGS=ON \
+            -DENABLE_SCRIPTING=ON \
+            -DENABLE_CCACHE=OFF \
+            -DLAF_BACKEND=skia \
+            -DSKIA_DIR="$(realpath skia)" \
+            -DOPENSSL_USE_STATIC_LIBS=ON \
+            -DSKIA_LIBRARY_DIR="$(realpath skia/out/Release-x64)"
+
+      - name: Compile
+        working-directory: aseprite
+        shell: bash
+        run: cd build && ninja
+
+      - name: Package
+        working-directory: aseprite/build/bin
+        shell: bash
+        run: |
+          find . -mindepth 1 -maxdepth 1 ! -name 'aseprite.exe' ! -name 'data' -exec rm -rf {} +
+          echo '# This file is here so Aseprite behaves as a portable program' > aseprite.ini
+          7z a -tzip Aseprite-Windows.zip *
+
+      - name: Verify CLI
+        working-directory: aseprite/build/bin
+        shell: bash
+        run: ./aseprite.exe --version
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Aseprite-Windows
+          path: aseprite/build/bin/Aseprite-Windows.zip
+          if-no-files-found: error
